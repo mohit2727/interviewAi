@@ -25,7 +25,7 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./infrastructure/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
+      - ./Backend/infrastructure/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
     networks:
       - interviewai_network
     healthcheck:
@@ -51,12 +51,12 @@ services:
       retries: 5
 
   # ----------------------------------------------------------------------------
-  # Microservices
+  # Backend Microservices
   # ----------------------------------------------------------------------------
   identity-service:
     build:
       context: .
-      dockerfile: services/identity/Dockerfile
+      dockerfile: Backend/services/identity/Dockerfile
     container_name: interviewai_identity_service
     restart: unless-stopped
     environment:
@@ -74,7 +74,7 @@ services:
   interview-service:
     build:
       context: .
-      dockerfile: services/interview/Dockerfile
+      dockerfile: Backend/services/interview/Dockerfile
     container_name: interviewai_interview_service
     restart: unless-stopped
     environment:
@@ -90,7 +90,7 @@ services:
   ai-voice-service:
     build:
       context: .
-      dockerfile: services/ai-voice/Dockerfile
+      dockerfile: Backend/services/ai-voice/Dockerfile
     container_name: interviewai_ai_voice_service
     restart: unless-stopped
     environment:
@@ -114,7 +114,7 @@ services:
   learning-service:
     build:
       context: .
-      dockerfile: services/learning/Dockerfile
+      dockerfile: Backend/services/learning/Dockerfile
     container_name: interviewai_learning_service
     restart: unless-stopped
     environment:
@@ -133,7 +133,7 @@ services:
   api-gateway:
     build:
       context: .
-      dockerfile: infrastructure/gateway/Dockerfile
+      dockerfile: Backend/infrastructure/gateway/Dockerfile
     container_name: interviewai_gateway
     restart: unless-stopped
     ports:
