@@ -1,135 +1,171 @@
-# Frontend Architecture Document — Interview AI
+# Frontend Architecture & Information Architecture — Interview AI
 
-**Document Version:** 1.0.0  
-**Status:** Approved Architecture Blueprint (Phase 1)  
-
----
-
-## 1. Application Overview
-
-Interview AI contains two dedicated frontend applications built with **Next.js (App Router)**, **React**, **TypeScript**, **Tailwind CSS**, and **Framer Motion**:
-
-```
-apps/
-├── web/    (Candidate Web App - Public Landing, Onboarding, Dashboard, Live Studio, Learning)
-└── admin/  (Admin Web App - Candidate Oversight, Question Banks, Course Authoring, AI Prompts)
-```
+**Document Version:** 2.0.0  
+**Status:** Approved Frontend Architecture (Phase 2)  
+**Author:** Lead Product Architect & Senior Full-Stack Engineer  
 
 ---
 
-## 2. Candidate Web App Architecture (`apps/web`)
+## 1. Multi-App Monorepo Frontend Architecture
 
-### Visual Identity & Navigation
-- **Theme:** Clean, modern, editorial **Light Theme** (`#FAFAF9` background, `#FFFFFF` cards, `#635BFF` primary accent).
-- **Navigation:** Modern top navigation bar (Logo, Dashboard, Interviews, Learning, Progress, Profile menu) for an airy, consumer-grade professional feel.
+The frontend consists of two dedicated Next.js applications sharing types, validation schemas, and UI design tokens:
 
-### Application Routing Structure:
 ```
-apps/web/src/app/
-├── (auth)/
-│   ├── login/page.tsx
-│   ├── register/page.tsx
-│   └── forgot-password/page.tsx
-├── (marketing)/
-│   └── page.tsx                         # High-converting editorial landing page
-├── onboarding/
-│   └── page.tsx                         # Step-by-step career goal & skill setup
-├── (dashboard)/
-│   ├── layout.tsx                       # Top Nav layout
-│   ├── dashboard/page.tsx               # Metric cards, quick start, skill gaps, activity
-│   ├── interviews/
-│   │   ├── page.tsx                     # Interview history & past scorecards
-│   │   ├── new/page.tsx                 # Interview configuration wizard
-│   │   └── [id]/
-│   │       ├── result/page.tsx          # Comprehensive evaluation scorecard
-│   │       └── details/page.tsx         # Full transcript & audit drilldown
-│   ├── learning/
-│   │   ├── page.tsx                     # Skill roadmap & recommended courses
-│   │   ├── courses/[slug]/page.tsx      # Course overview & module index
-│   │   ├── lessons/[slug]/page.tsx      # Interactive lesson reader
-│   │   └── quizzes/[id]/page.tsx        # Remedial scenario quiz
-│   ├── progress/page.tsx                # Skill mastery matrix & analytics
-│   ├── profile/page.tsx                 # Candidate profile & career target settings
-│   └── settings/page.tsx                # Audio device calibration & account settings
-└── interview/
-    └── [id]/page.tsx                    # Immersive, distraction-free Live Interview Studio
+interview-ai/
+├── apps/
+│   ├── web/    (Candidate Web Portal - Next.js App Router, Port 3000)
+│   └── admin/  (Admin Management Portal - Next.js App Router, Port 3001)
+├── packages/
+│   ├── types/       (Shared TypeScript domain models & DTOs)
+│   ├── validation/  (Shared Zod request/response validation schemas)
+│   └── config/      (Shared Tailwind config, ESLint, TypeScript presets)
 ```
 
 ---
 
-## 3. The Live Voice Interview Studio (`/interview/[id]`)
-
-The Live Interview Studio is the flagship screen of the platform. When entered, all global dashboard headers and distractions are stripped away.
+## 2. Candidate Web App Information Architecture (`apps/web`)
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│ ✦ INTERVIEW AI  |  Senior Backend Node.js Technical Interview    ⏱ 18:42  [End]│
+│                       CANDIDATE WEB APP MAP                                 │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                             │
-│                        ┌────────────────────────┐                           │
-│                        │      AI PRESENCE       │                           │
-│                        │   (Minimal Waveform/   │                           │
-│                        │    Breathing State)    │                           │
-│                        │   ● Listening / Speak  │                           │
-│                        └────────────────────────┘                           │
+│  [PUBLIC MARKETING & AUTH]                                                  │
+│  ├── / (Landing Page: Value proposition, How it Works, Feature Showcase)    │
+│  ├── /login (Candidate Sign In)                                             │
+│  ├── /register (Candidate Account Creation)                                 │
+│  └── /onboarding (3-Step Goal, Role, Experience & Skill Setup)              │
 │                                                                             │
-│ ─────────────────────────────────────────────────────────────────────────── │
-│                        LIVE EDITORIAL TRANSCRIPT                            │
+│  [CORE PLATFORM - TOP NAVIGATION LAYOUT]                                    │
+│  ├── /dashboard (Aggregated metrics, active skill gaps, quick interview)    │
+│  │                                                                          │
+│  ├── /interviews                                                            │
+│  │   ├── /interviews (Session history, chronological scorecards)            │
+│  │   ├── /interviews/new (Setup wizard: Type, Difficulty, Topics, Duration) │
+│  │   ├── /interviews/[id]/result (Multi-dimensional scorecard & skill gaps) │
+│  │   └── /interviews/[id]/details (Detailed transcript & audit review)      │
+│  │                                                                          │
+│  ├── /learning                                                              │
+│  │   ├── /learning (Personalized skill remediation roadmaps & course tracks)│
+│  │   ├── /learning/courses/[slug] (Course curriculum & module index)        │
+│  │   ├── /learning/lessons/[slug] (Interactive lesson reader with code)     │
+│  │   └── /learning/quizzes/[id] (Remedial scenario quiz with instant keys)  │
+│  │                                                                          │
+│  ├── /progress (Historical skill mastery radar, score progression chart)    │
+│  ├── /profile (Career target, primary skills, target company tier)          │
+│  └── /settings (Microphone selector, audio test, notification preferences)  │
 │                                                                             │
-│ AI                                                                          │
-│ "Could you explain the difference between the microtask queue and the      │
-│ macrotask queue in the Node.js event loop?"                                 │
-│                                                                             │
-│ YOU                                                                         │
-│ "Microtasks like process.nextTick and Promise callbacks are executed        │
-│ immediately after the current operation finishes, before moving to the      │
-│ next phase of the libuv event loop..."                                      │
-│                                                                             │
-│ AI                                                                          │
-│ "That's accurate. What happens if a microtask recursively enqueues another  │
-│ microtask?"                                                                 │
-│                                                                             │
-│ ─────────────────────────────────────────────────────────────────────────── │
-│                [🎙️ Mute]   [● Audio Meter: |||||....]   [⚙️ Devices]        │
+│  [DISTRACTION-FREE LIVE INTERVIEW STUDIO]                                   │
+│  └── /interview/[id] (Immersive duplex voice room, AI presence, transcript) │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Key UI Subsystems:
-1. **AI Presence Visual:** Minimalist animated indicator with three discrete motion states:
-   - `LISTENING`: Subtle slow breathing pulse reacting softly to candidate volume.
-   - `THINKING`: Gentle undulating wave animation indicating LLM processing.
-   - `SPEAKING`: Responsive frequency bars synchronized with incoming TTS audio packets.
-2. **Editorial Conversation Stream:** Clean typography layout with clear speaker tags (`AI` vs `YOU`), subtle hair-thin dividers, and real-time word streaming. Chat bubbles are explicitly avoided.
-3. **Audio Pre-flight Check:** Automatic microphone permission and RMS level verification before transitioning session to `IN_PROGRESS`.
+---
+
+## 3. Screen-by-Screen Detailed Wireframe Specs
+
+### Screen 1: Dashboard (`/dashboard`)
+- **Header:** Personalized greeting ("Welcome back, Alex"), Target Role Badge ("Target: Senior Backend Node.js"), Overall Readiness Index ("78% MNC Ready").
+- **Primary Action Bar:** Single high-contrast primary button `[ Start New Mock Interview ]` + `[ Continue Skill Remediation ]`.
+- **Active Skill Gap Callouts:** 2–3 cards highlighting top gaps identified in recent interviews with direct `Fix in 15 mins ->` action links.
+- **Recent Interview Summary Feed:** Clean list of recent mock sessions with date, type, score badge, and drill-down link.
+
+### Screen 2: Interview Setup Wizard (`/interviews/new`)
+- **Step 1 — Interview Category:** Technical, HR Behavioral, System Design, or Mixed Round.
+- **Step 2 — Seniority & Difficulty:** Junior (0–2 YOE), Mid-Level (3–5 YOE), Senior (5+ YOE), or MNC Bar Raiser.
+- **Step 3 — Focus Topics:** Multi-select pills pre-populated from user profile with custom search (e.g., *React Reconciliation, PostgreSQL Locking, Node.js Streams*).
+- **Step 4 — Duration:** 15 Minutes (Sprint), 30 Minutes (Standard), 45 Minutes (Deep Dive).
+- **CTA:** `[ Enter Live Interview Studio ]` (Performs instant audio permission verification).
+
+### Screen 3: Live Interview Studio (`/interview/[id]`)
+- **Immersive Mode:** Navigation bar and sidebars are completely stripped out.
+- **Top Bar:** Platform branding, Interview Title, Live Countdown Timer (`24:15 remaining`), Connection Status (`● Connected`), `[ End Interview ]` button with confirmation modal.
+- **Central Stage:**
+  - AI Presence visualizer with smooth Framer Motion states (`LISTENING`, `THINKING`, `SPEAKING`).
+  - Active question prompt card.
+- **Lower Stage:** Editorial conversation transcript stream updating live with synchronized finalized utterances and interim preview text.
+- **Bottom Bar:** Microphone toggle (`Mute/Unmute`), Live Audio Level Meter (RMS waveform), Audio Device Switcher.
+
+### Screen 4: Scorecard & Results (`/interviews/[id]/result`)
+- **Hero Section:** Total Overall Score (Large circular radial ring, 0–100), Target Role benchmark comparison.
+- **Metric Breakdown Grid:**
+  - Technical Accuracy (0–100)
+  - Answer Depth & Nuance (0–100)
+  - Logical Structure (0–100)
+  - Communication Delivery (Pacing WPM, filler word count)
+  - Problem Solving (0–100)
+- **Strengths & Weaknesses:** Bulleted actionable findings.
+- **Identified Skill Gaps & Direct Remediation:**
+  - Card list of detected gaps mapped to concrete Learning Service lessons with one-click navigation (`[ Start Remedial Lesson ]`).
+
+### Screen 5: Interactive Lesson & Scenario Quiz (`/learning/lessons/[slug]` & `/learning/quizzes/[id]`)
+- **Lesson Reader:** Clean Markdown typography, syntax-highlighted code blocks, architecture diagrams, key takeaways.
+- **Scenario Quiz:** 3–5 high-yield multiple-choice questions testing the exact concept failed during the mock interview, followed by instant explanations and mastery score recalculation.
 
 ---
 
-## 4. Admin Web App Architecture (`apps/admin`)
+## 4. Admin Web App Information Architecture (`apps/admin`)
 
-### Navigation & Layout
-- **Theme:** Structured Light Theme with dense typography and data tables.
-- **Navigation:** Fixed collapsible left sidebar navigation.
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         ADMIN WEB APP MAP                                   │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                             │
+│  [ADMIN AUTH]                                                               │
+│  └── /login (Admin credential authentication)                               │
+│                                                                             │
+│  [ADMIN PORTAL - SIDEBAR NAVIGATION LAYOUT]                                 │
+│  ├── /dashboard (System health, concurrent voice rooms, total interviews)   │
+│  │                                                                          │
+│  ├── /users (Candidate user list, status toggle, profile audits)            │
+│  │   └── /users/[id] (Candidate detail, interview logs, skill mastery)      │
+│  │                                                                          │
+│  ├── /interviews (All candidate interview sessions, audit transcripts)      │
+│  │   └── /interviews/[id] (Full message evaluations & AI prompt log)        │
+│  │                                                                          │
+│  ├── /questions (Question bank repository, topic tagging, criteria keys)    │
+│  │                                                                          │
+│  ├── /learning                                                              │
+│  │   ├── /learning/skills (Skill taxonomy editor: codes, categories)        │
+│  │   ├── /learning/courses (Course, module, and lesson Markdown editor)     │
+│  │   └── /learning/quizzes (Quiz questions, options, and explanation keys)  │
+│  │                                                                          │
+│  ├── /ai-config                                                             │
+│  │   ├── /ai-config/prompts (System prompt templates & version diffs)       │
+│  │   └── /ai-config/sandbox (Interactive live prompt testing studio)        │
+│  │                                                                          │
+│  └── /settings (API provider keys, rate limit policies, system logs)        │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
 
-### Admin Routing Structure:
+---
+
+## 5. State Management & Real-Time Hook Patterns
+
+### 5.1 Real-Time Live Interview WebSocket Hook (`useVoiceInterview`)
+```typescript
+interface UseVoiceInterviewOptions {
+  interviewId: string;
+  token: string;
+  onTranscriptFinal: (message: TranscriptMessage) => void;
+  onStateChange: (state: 'LISTENING' | 'THINKING' | 'SPEAKING') => void;
+  onError: (error: Error) => void;
+}
+
+export function useVoiceInterview({
+  interviewId,
+  token,
+  onTranscriptFinal,
+  onStateChange,
+  onError,
+}: UseVoiceInterviewOptions) {
+  // 1. Manages WebSocket connection lifecycle
+  // 2. Captures audio via Web Audio API AudioWorklet
+  // 3. Emits AUDIO_CHUNK and INTERRUPT events
+  // 4. Decodes incoming AI_AUDIO_CHUNK packets into AudioBufferSourceNode
+  // 5. Provides reactive state: connectionState, isMuted, rmsLevel, sessionTime
+}
 ```
-apps/admin/src/app/
-├── login/page.tsx
-├── (dashboard)/
-│   ├── layout.tsx                       # Sidebar + Top Header layout
-│   ├── dashboard/page.tsx               # System metrics, active sessions, error rates
-│   ├── users/
-│   │   ├── page.tsx                     # Candidate search, roles, status
-│   │   └── [id]/page.tsx                # Candidate profile & interview audit history
-│   ├── interviews/
-│   │   ├── page.tsx                     # Live & historical interview monitoring
-│   │   └── [id]/page.tsx                # Transcript inspection & evaluation review
-│   ├── questions/page.tsx               # Question bank CRUD & difficulty tagging
-│   ├── learning/
-│   │   ├── skills/page.tsx              # Skill taxonomy management
-│   │   ├── courses/page.tsx             # Course & module editor
-│   │   └── quizzes/page.tsx             # Quiz creator with explanation keys
-│   ├── ai-config/
-│   │   ├── prompts/page.tsx             # System prompt template versioning
-│   │   └── sandbox/page.tsx             # AI interviewer testing playground
-│   └── settings/page.tsx                # System configuration & API health
-```
+
+### 5.2 Global Auth & Profile State
+- Managed via lightweight React Context / Zustand store synchronized with short-lived JWT access tokens and automated refresh token interceptor.
