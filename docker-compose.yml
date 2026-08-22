@@ -1,0 +1,155 @@
+version: '3.8'
+
+networks:
+  interviewai_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+services:
+  # ----------------------------------------------------------------------------
+  # Data Stores
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: interviewai_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: interviewai_user
+      POSTGRES_PASSWORD: interviewai_secure_pass_2026
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
+    networks:
+      - interviewai_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U interviewai_user"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: interviewai_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - interviewai_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # Microservices
+  # ----------------------------------------------------------------------------
+  identity-service:
+    build:
+      context: .
+      dockerfile: services/identity/Dockerfile
+    container_name: interviewai_identity_service
+    restart: unless-stopped
+    environment:
+      PORT: 4001
+      DATABASE_URL: postgresql://interviewai_user:interviewai_secure_pass_2026@postgres:5432/identity_db?schema=public
+      JWT_ACCESS_SECRET: super_secret_jwt_access_key_min_32_bytes_long_12345
+      JWT_REFRESH_SECRET: super_secret_jwt_refresh_key_min_32_bytes_long_67890
+      INTERNAL_SERVICE_SECRET: internal_cluster_shared_service_communication_secret_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - interviewai_network
+
+  interview-service:
+    build:
+      context: .
+      dockerfile: services/interview/Dockerfile
+    container_name: interviewai_interview_service
+    restart: unless-stopped
+    environment:
+      PORT: 4002
+      DATABASE_URL: postgresql://interviewai_user:interviewai_secure_pass_2026@postgres:5432/interview_db?schema=public
+      INTERNAL_SERVICE_SECRET: internal_cluster_shared_service_communication_secret_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - interviewai_network
+
+  ai-voice-service:
+    build:
+      context: .
+      dockerfile: services/ai-voice/Dockerfile
+    container_name: interviewai_ai_voice_service
+    restart: unless-stopped
+    environment:
+      PORT: 4003
+      DATABASE_URL: postgresql://interviewai_user:interviewai_secure_pass_2026@postgres:5432/ai_voice_db?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      INTERNAL_SERVICE_SECRET: internal_cluster_shared_service_communication_secret_key
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      CARTESIA_API_KEY: ${CARTESIA_API_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - interviewai_network
+
+  learning-service:
+    build:
+      context: .
+      dockerfile: services/learning/Dockerfile
+    container_name: interviewai_learning_service
+    restart: unless-stopped
+    environment:
+      PORT: 4004
+      DATABASE_URL: postgresql://interviewai_user:interviewai_secure_pass_2026@postgres:5432/learning_db?schema=public
+      INTERNAL_SERVICE_SECRET: internal_cluster_shared_service_communication_secret_key
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - interviewai_network
+
+  # ----------------------------------------------------------------------------
+  # API Gateway
+  # ----------------------------------------------------------------------------
+  api-gateway:
+    build:
+      context: .
+      dockerfile: infrastructure/gateway/Dockerfile
+    container_name: interviewai_gateway
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: 4000
+      IDENTITY_SERVICE_URL: http://identity-service:4001
+      INTERVIEW_SERVICE_URL: http://interview-service:4002
+      AI_VOICE_SERVICE_URL: http://ai-voice-service:4003
+      AI_VOICE_WS_URL: ws://ai-voice-service:4003
+      LEARNING_SERVICE_URL: http://learning-service:4004
+      JWT_ACCESS_SECRET: super_secret_jwt_access_key_min_32_bytes_long_12345
+    depends_on:
+      - identity-service
+      - interview-service
+      - ai-voice-service
+      - learning-service
+    networks:
+      - interviewai_network

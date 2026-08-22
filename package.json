@@ -1,0 +1,35 @@
+{
+  "name": "interview-ai-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interview AI - Voice-First AI Career & Interview Preparation Platform",
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "infrastructure/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "dev:gateway": "npm --workspace=infrastructure/gateway run dev",
+    "dev:identity": "npm --workspace=services/identity run dev",
+    "dev:interview": "npm --workspace=services/interview run dev",
+    "dev:ai-voice": "npm --workspace=services/ai-voice run dev",
+    "dev:learning": "npm --workspace=services/learning run dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "dev:admin": "npm --workspace=apps/admin run dev",
+    "dev:all": "npm run dev --workspaces --parallel",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
