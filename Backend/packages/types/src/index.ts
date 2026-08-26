@@ -270,3 +270,45 @@ export interface ApiResponse<T = unknown> {
   };
   timestamp: string;
 }
+
+// -----------------------------------------------------------------------------
+// 6. Redis, Caching & Rate Limiting Types
+// -----------------------------------------------------------------------------
+export interface RateLimitResult {
+  allowed: boolean;
+  current: number;
+  limit: number;
+  remaining: number;
+  resetTime: number; // Unix timestamp in seconds
+  retryAfterSeconds: number;
+}
+
+export interface RateLimitConfig {
+  limit: number;
+  windowSeconds: number;
+  prefix?: string;
+}
+
+export interface CacheOptions {
+  ttlSeconds?: number;
+  lockTimeoutSeconds?: number;
+  staleWhileRevalidate?: boolean;
+}
+
+export interface DistributedLock {
+  key: string;
+  token: string;
+  acquired: boolean;
+  release: () => Promise<boolean>;
+}
+
+// -----------------------------------------------------------------------------
+// 7. Database & Migration Types
+// -----------------------------------------------------------------------------
+export interface MigrationRecord {
+  id: string;
+  name: string;
+  applied_at: string;
+}
+
+export type DatabaseName = 'identity_db' | 'interview_db' | 'ai_voice_db' | 'learning_db';

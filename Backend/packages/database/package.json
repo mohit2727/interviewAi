@@ -1,0 +1,24 @@
+{
+  "name": "@interview-ai/database",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "migrate": "node ./dist/migrations/cli.js",
+    "seed": "node ./dist/seeds/cli.js"
+  },
+  "dependencies": {
+    "@interview-ai/types": "*",
+    "@interview-ai/utils": "*",
+    "dotenv": "^16.4.5",
+    "pg": "^8.11.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.7",
+    "@types/pg": "^8.11.5",
+    "typescript": "^5.4.5"
+  }
+}

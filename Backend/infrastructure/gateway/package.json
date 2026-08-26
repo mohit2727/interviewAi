@@ -11,6 +11,7 @@
   "dependencies": {
     "@interview-ai/types": "*",
     "@interview-ai/utils": "*",
+    "@interview-ai/redis": "*",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",

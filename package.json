@@ -12,6 +12,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "build:backend": "npm --workspace=@interview-ai/types run build && npm --workspace=@interview-ai/utils run build && npm --workspace=@interview-ai/config run build && npm --workspace=@interview-ai/validation run build && npm --workspace=@interview-ai/redis run build && npm --workspace=@interview-ai/database run build && npm --workspace=@interview-ai/api-gateway run build && npm --workspace=@interview-ai/identity-service run build && npm --workspace=@interview-ai/interview-service run build && npm --workspace=@interview-ai/ai-voice-service run build && npm --workspace=@interview-ai/learning-service run build",
     "dev:web": "npm --workspace=Web run dev",
     "dev:admin": "npm --workspace=Admin run dev",
     "dev:gateway": "npm --workspace=Backend/infrastructure/gateway run dev",
@@ -20,6 +21,8 @@
     "dev:ai-voice": "npm --workspace=Backend/services/ai-voice run dev",
     "dev:learning": "npm --workspace=Backend/services/learning run dev",
     "dev:all": "npm run dev --workspaces --parallel",
+    "db:migrate": "npm --workspace=@interview-ai/database run migrate",
+    "db:seed": "npm --workspace=@interview-ai/database run seed",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "docker:up": "docker compose up -d",

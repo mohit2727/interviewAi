@@ -1,0 +1,262 @@
+# Production-Ready System Design & Architecture Plan — Interview AI
+
+## Goal Description
+Establish a production-grade, highly resilient system design and architecture blueprint for **Interview AI**. This plan details the technical specifications for high-throughput distributed caching, multi-tier sliding-window rate limiting, AI cost and concurrency controls, database connection pooling across 4 isolated PostgreSQL databases, real-time voice streaming with barge-in cancellation, distributed security (JWT + rotating refresh tokens + Redis blacklisting), and circuit-breaker fault tolerance.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> **Caching & Rate Limiting Technology Stack:**
+> - **Redis** (via `ioredis`) is designated as the primary distributed L2 cache, session store, real-time audio state buffer, and sliding-window rate limiter.
+> - In-memory L1 cache (via Node.js LRU cache) will be paired with Redis for ultra-fast, zero-network read performance on static taxonomies and prompt templates.
+> - Atomic Redis Lua scripts will power sliding-window rate limiting to ensure zero race conditions under high concurrency.
+
+> [!IMPORTANT]
+> **AI Cost Controls & Concurrency Guards:**
+> - Strict concurrency limiter allowing **1 active live voice interview per candidate** at any time to prevent runaway STT/TTS/LLM costs.
+> - Maximum session duration hard timeout (e.g., 30 minutes) with auto-termination and graceful state synchronization.
+
+---
+
+## 1. High-Level System Design & Network Topology
+
+```
+                                  ┌───────────────────────────────┐
+                                  │      Candidate Web App        │ (Next.js App Router, Light Theme)
+                                  │      Admin Web Portal         │ (Next.js App Router, Light Theme)
+                                  └───────────────┬───────────────┘
+                                                  │ HTTPS / WSS
+                                                  ▼
+                                  ┌───────────────────────────────┐
+                                  │         API Gateway           │ (Port 4000)
+                                  │  - Edge Rate Limiter (Redis)  │
+                                  │  - JWT Verification & Headers │
+                                  │  - Request ID Correlation     │
+                                  │  - WebSocket Upgrade Router   │
+                                  └───────────────┬───────────────┘
+                                                  │
+                 ┌────────────────────────────────┼────────────────────────────────┐
+                 │                                │                                │
+                 ▼                                ▼                                ▼
+       ┌──────────────────┐             ┌──────────────────┐             ┌──────────────────┐
+       │ Identity Service │             │Interview Service │             │ Learning Service │
+       │   (Port 4001)    │             │   (Port 4002)    │             │   (Port 4004)    │
+       │ - Auth & RBAC    │             │ - State Machine  │             │ - Skill Taxonomy │
+       │ - Profile CRUD   │             │ - Question Bank  │             │ - Courses & Quizz│
+       │ - Refresh Tokens │             │ - Audit Records  │             │ - Recommendations│
+       └─────────┬────────┘             └─────────┬────────┘             └─────────┬────────┘
+                 │                                │                                │
+                 ▼                                ▼                                ▼
+       ┌──────────────────┐             ┌──────────────────┐             ┌──────────────────┐
+       │   identity_db    │             │   interview_db   │             │   learning_db    │
+       │  (Postgres :5432)│             │  (Postgres :5432)│             │  (Postgres :5432)│
+       └──────────────────┘             └──────────────────┘             └──────────────────┘
+                                                  │
+                                                  │ Internal REST / Webhooks
+                                                  ▼
+                                        ┌──────────────────┐
+                                        │ AI+Voice Service │ (Port 4003 - HTTP + WSS)
+                                        │ - Duplex STT/TTS │
+                                        │ - VAD & Interrup │
+                                        │ - LLM Interviewer│
+                                        │ - Multi-Scorecard│
+                                        └─────────┬────────┘
+                                                  │
+                                 ┌────────────────┴────────────────┐
+                                 │                                 │
+                                 ▼                                 ▼
+                       ┌──────────────────┐              ┌──────────────────┐
+                       │   ai_voice_db    │              │      Redis       │
+                       │  (Postgres :5432)│              │ (Port 6379)      │
+                       └──────────────────┘              │ - L2 Shared Cache│
+                                                         │ - Rate Limiters  │
+                                                         │ - Audio Buffers  │
+                                                         │ - JTI Blacklist  │
+                                                         └──────────────────┘
+```
+
+---
+
+## 2. Production-Ready Caching Architecture
+
+To achieve sub-millisecond responses on hot paths, we employ a **Two-Tier (L1/L2) Hybrid Caching Strategy**:
+
+### Cache Tiers:
+1. **L1 In-Memory Cache (Process-Local LRU):**
+   - Memory-bounded LRU cache inside each Node.js process (max 500 items, TTL 60-300s).
+   - Used for immutable/semi-static records (skill taxonomies, role definitions, system prompt templates).
+   - Zero network overhead.
+2. **L2 Distributed Cache (Redis):**
+   - Shared `ioredis` cluster / instance with deterministic TTLs and key namespaces.
+   - Cache-Aside (Lazy Loading) with Mutex locks to prevent **Cache Stampede (Thundering Herd)**.
+
+### Redis Key Namespace & TTL Blueprint:
+
+| Cache Domain | Key Pattern | TTL | Invalidation Strategy |
+| :--- | :--- | :--- | :--- |
+| **Skill Taxonomy Graph** | `interviewai:cache:learning:skills:all` | 1 hour | Stale-While-Revalidate + Event purge on Admin update |
+| **Prompt Templates** | `interviewai:cache:ai:prompt:{role}:{version}` | 2 hours | Event-driven purge on Admin prompt publication |
+| **Question Bank Pool** | `interviewai:cache:interview:questions:{role}:{level}` | 30 mins | Cache-Aside with 5% TTL jitter |
+| **User Profile Snapshot** | `interviewai:cache:identity:profile:{userId}` | 15 mins | Write-through / Delete on profile update |
+| **JWT Blacklist (Revoked)** | `interviewai:auth:blacklist:{jti}` | Remaining token lifetime | Automatic Redis TTL expiry |
+| **Live Voice Session State** | `interviewai:voice:session:{interviewId}` | 2 hours | Explicit delete on session completion |
+| **Interlocutor Turn Buffer** | `interviewai:voice:turn:{interviewId}:current` | 30 mins | Atomic swap to Postgres on turn end |
+
+### Cache Stampede & Thundering Herd Prevention:
+```typescript
+// Pattern: Mutex Distributed Lock on Cache Miss
+async function getOrSetCache<T>(key: string, ttlSeconds: number, fetcher: () => Promise<T>): Promise<T> {
+  const cached = await redis.get(key);
+  if (cached) return JSON.parse(cached);
+
+  const lockKey = `lock:${key}`;
+  const acquired = await redis.set(lockKey, '1', 'EX', 10, 'NX');
+  if (!acquired) {
+    // Wait and retry once
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const retryCached = await redis.get(key);
+    if (retryCached) return JSON.parse(retryCached);
+  }
+
+  try {
+    const data = await fetcher();
+    await redis.set(key, JSON.stringify(data), 'EX', ttlSeconds);
+    return data;
+  } finally {
+    await redis.del(lockKey);
+  }
+}
+```
+
+---
+
+## 3. Multi-Tier Distributed Rate Limiting & Abuse Prevention
+
+### Rate Limiting Engine:
+- Implemented using **Redis Sliding-Window Counter with Atomic Lua Scripting** (ensures atomic check-and-increment without race conditions).
+- Injected at API Gateway with downstream custom limiters in individual microservices.
+
+### Rate Limit Policy Tiers:
+
+| Limit Tier | Scope / Key | Window & Quota | Purpose / Action on Exceed |
+| :--- | :--- | :--- | :--- |
+| **Tier 1: Global Edge / IP** | `ratelimit:edge:ip:{clientIp}` | **120 req / minute** | DDoS & crawler protection $\rightarrow$ HTTP 429 Too Many Requests |
+| **Tier 2: Auth Endpoints** | `ratelimit:auth:{clientIp}:{email}` | **5 attempts / 15 minutes** | Brute force protection $\rightarrow$ HTTP 429 + Exponential backoff |
+| **Tier 3: Authenticated REST** | `ratelimit:user:{userId}` | **300 req / minute** | Normal API usage per authenticated candidate |
+| **Tier 4: Admin REST** | `ratelimit:admin:{userId}` | **1000 req / minute** | Higher threshold for admin portal management |
+| **Tier 5: Voice Stream Init** | `ratelimit:voice:init:{userId}` | **3 attempts / 10 minutes** | Prevents rapid reconnect spam to costly STT/TTS services |
+| **Tier 6: Active Voice Concurrency**| `lock:voice:active:{userId}` | **Max 1 Concurrent Session** | Hard limit: Candidate cannot run 2 parallel voice calls |
+
+### Standardized Response Headers (RFC 6585 Compliant):
+```http
+HTTP/1.1 429 Too Many Requests
+RateLimit-Limit: 120
+RateLimit-Remaining: 0
+RateLimit-Reset: 1719304920
+Retry-After: 42
+Content-Type: application/json
+
+{
+  "success": false,
+  "error": {
+    "code": "RATE_LIMIT_EXCEEDED",
+    "message": "Too many requests. Please try again in 42 seconds.",
+    "details": { "retryAfterSeconds": 42 }
+  },
+  "timestamp": "2026-08-25T19:59:45.000Z"
+}
+```
+
+---
+
+## 4. Database Layer & Multi-Database Connection Management
+
+### Service Isolation & Zero Foreign Keys:
+- 4 Dedicated Databases on PostgreSQL: `identity_db`, `interview_db`, `ai_voice_db`, `learning_db`.
+- Cross-service relations use standard UUID identifiers (`user_id`, `interview_id`, `conversation_id`, `skill_id`).
+
+### Connection Pool Configuration (`pg.Pool`):
+- **Pool Max Connections:** 20 per microservice container.
+- **Idle Timeout:** 30,000ms.
+- **Connection Timeout:** 5,000ms.
+- **Statement Timeout:** 10,000ms (prevents runaway hanging queries).
+- **Graceful Shutdown:** Drains connection pool on `SIGTERM` / `SIGINT`.
+
+### Migration Runner System:
+- Automated versioned SQL migration scripts located in `Backend/packages/database/migrations/<service_name>/`.
+- Schema version table: `schema_migrations (version VARCHAR(50) PRIMARY KEY, applied_at TIMESTAMPTZ)`.
+
+---
+
+## 5. Real-Time Voice Streaming & AI Fault Tolerance
+
+### Latency Budget & Audio Pipeline:
+- **Audio Ingress:** Candidate WebRTC / WebSocket PCM 16kHz audio $\rightarrow$ Gateway $\rightarrow$ AI+Voice Service.
+- **Streaming STT:** Deepgram WebSocket connection with Voice Activity Detection (VAD) $\rightarrow$ interim and final transcripts.
+- **Prompt Steering & LLM:** Streaming responses with initial sentence chunking (first sentence synthesized immediately to start TTS playback within <800ms).
+- **Streaming TTS:** Cartesia / ElevenLabs low-latency WebSocket $\rightarrow$ audio chunk streaming back to Candidate Web App.
+
+### Barge-In (Interruption) Handling:
+1. Candidate starts speaking while AI is talking $\rightarrow$ STT triggers `speech_started` event.
+2. AI+Voice Service immediately sets `session:barge_in:{interviewId} = true` in Redis.
+3. Outgoing TTS stream is cancelled instantly, pending audio buffers in client are flushed, and LLM generation is aborted via `AbortController`.
+4. State transitions cleanly to `USER_SPEAKING`.
+
+### External AI Resilience & Circuit Breakers:
+- **Fallback Providers:** If Cartesia TTS encounters 3 consecutive timeouts/errors, fallback to ElevenLabs or OpenAI TTS.
+- **Timeout Caps:** LLM completion capped at 15s; STT reconnect timeout at 3s.
+- **Graceful Text Mode Fallback:** If microphone/voice infrastructure fails, candidate can continue session via text chat without losing progress.
+
+---
+
+## 6. Proposed Step-by-Step Implementation Roadmap
+
+```mermaid
+graph TD
+    A[Phase 4: Database Migrations & DB Client Package] --> B[Phase 5: Identity Service Auth & RBAC]
+    B --> C[Phase 6: Interview Lifecycle State Machine]
+    C --> D[Phase 7 & 8: AI Voice Engine & LLM Orchestrator]
+    D --> E[Phase 9 & 10: Multi-Metric Evaluation & Learning Engine]
+    E --> F[Phase 11 & 12: Candidate & Admin Web Frontends]
+    F --> G[Phase 13-17: End-to-End Integration, Testing & Hardening]
+```
+
+### Next Immediate Milestones:
+
+#### **Milestone 1 (Phase 4): Shared Database & Redis Package + DDL Migrations**
+- Create `@interview-ai/database` package with `pg` connection pools, transaction helpers, and migration runner.
+- Create `@interview-ai/redis` package with `ioredis` client, sliding-window rate limit Lua scripts, and cache-aside helpers.
+- Write DDL migrations for:
+  - `identity_db`: `users`, `profiles`, `sessions`
+  - `interview_db`: `interviews`, `interview_questions`, `interview_results`
+  - `ai_voice_db`: `conversations`, `turns`, `audio_segments`
+  - `learning_db`: `skills`, `courses`, `lessons`, `quizzes`, `candidate_progress`, `recommendations`
+- Write comprehensive seed data scripts (skills taxonomy, starter question bank, default admin user).
+
+#### **Milestone 2 (Phase 5): Identity Service & Gateway Auth Middleware**
+- Implement Argon2id password hashing, register, login, refresh token rotation, profile management.
+- Implement API Gateway JWT validation, edge rate limiting, and request context injection.
+
+#### **Milestone 3 (Phase 6): Interview Service Lifecycle**
+- Implement interview creation, parameter validation, question bank management, and state machine transitions.
+
+---
+
+## Verification Plan
+
+### Automated Verification:
+1. **Database Migration Suite:** Run all migrations against local PostgreSQL containers and verify schema integrity with automated query checks:
+   ```bash
+   npm run test:db
+   ```
+2. **Redis Caching & Rate Limiting Tests:** Unit and integration tests testing sliding window limits, burst handling, lock contention, and TTL invalidation:
+   ```bash
+   npm run test:redis
+   ```
+3. **End-to-End Auth & Proxy Validation:** Test register $\rightarrow$ login $\rightarrow$ token refresh $\rightarrow$ protected endpoint through API Gateway.
+
+### Manual Verification:
+- Validate Redis keys and TTLs via `redis-cli KEYS "interviewai:*"`
+- Verify Docker multi-database PostgreSQL instance status and tables via `psql` queries.
