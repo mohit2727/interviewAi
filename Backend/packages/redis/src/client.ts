@@ -53,7 +53,13 @@ export function getRedisClient(options?: RedisOptions): Redis {
 export async function checkRedisHealth(): Promise<boolean> {
   try {
     const client = getRedisClient();
-    const result = await client.ping();
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Redis health check timed out')), 1000);
+    });
+    const result = await Promise.race([client.ping(), timeout]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
     return result === 'PONG';
   } catch (error) {
     logger.error('Redis health check failed', error);

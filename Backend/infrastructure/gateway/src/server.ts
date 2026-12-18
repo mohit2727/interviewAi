@@ -2,7 +2,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import dotenv from 'dotenv';
-import { createProxyMiddleware } from 'http-proxy-middleware';
+import { createProxyMiddleware, fixRequestBody } from 'http-proxy-middleware';
 import { logger, successResponse, errorResponse, AppError } from '@interview-ai/utils';
 import { createRateLimiterMiddleware, checkRedisHealth } from '@interview-ai/redis';
 
@@ -17,6 +17,12 @@ const INTERVIEW_SERVICE_URL = process.env.INTERVIEW_SERVICE_URL || 'http://local
 const AI_VOICE_SERVICE_URL = process.env.AI_VOICE_SERVICE_URL || 'http://localhost:4003';
 const LEARNING_SERVICE_URL = process.env.LEARNING_SERVICE_URL || 'http://localhost:4004';
 
+// Only these websites may call the gateway from a browser (comma separated list)
+const ALLOWED_ORIGINS = (process.env.CORS_ALLOWED_ORIGINS || 'http://localhost:3000,http://localhost:3001')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 // Middleware: Security Headers & CORS
 app.use(
   helmet({
@@ -25,7 +31,7 @@ app.use(
 );
 app.use(
   cors({
-    origin: '*',
+    origin: ALLOWED_ORIGINS,
     credentials: true,
   })
 );
@@ -54,7 +60,10 @@ const authLimiter = createRateLimiterMiddleware({
   limit: parseInt(process.env.RATE_LIMIT_AUTH_LIMIT || '5', 10),
   windowSeconds: parseInt(process.env.RATE_LIMIT_AUTH_WINDOW_SECONDS || '900', 10),
   prefix: 'auth',
-  keyGenerator: (req: Request) => `${req.ip || 'ip'}_${req.body?.email || 'email'}`,
+  keyGenerator: (req: Request) => {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : 'email';
+    return `${req.ip || 'ip'}_${email}`;
+  },
   errorMessage: 'Too many authentication attempts. For security, please wait 15 minutes before trying again.',
 });
 
@@ -77,24 +86,28 @@ app.get('/health', async (_req: Request, res: Response) => {
   );
 });
 
-// 1. Identity Service Proxies (with Auth rate limiter for login/register)
-app.use(['/api/v1/auth/login', '/api/v1/auth/register'], authLimiter);
+// Login/register: read the body first so the limiter can see the email, then the proxy re-sends it.
+app.use(['/api/v1/auth/login', '/api/v1/auth/register'], express.json({ limit: '10kb' }), authLimiter);
 
-// 1. Identity Service Proxies
+// Proxies are mounted at the root and pick their paths with pathFilter, so the full
+// original path (for example /api/v1/interviews) reaches the service unchanged.
+
+// 1. Identity Service
 app.use(
-  ['/api/v1/auth', '/api/v1/users', '/api/v1/profiles'],
   createProxyMiddleware({
     target: IDENTITY_SERVICE_URL,
+    pathFilter: ['/api/v1/auth', '/api/v1/users', '/api/v1/profiles'],
     changeOrigin: true,
+    on: { proxyReq: fixRequestBody },
     logger: console,
   })
 );
 
-// 2. Interview Service Proxies
+// 2. Interview Service
 app.use(
-  ['/api/v1/interviews', '/api/v1/questions'],
   createProxyMiddleware({
     target: INTERVIEW_SERVICE_URL,
+    pathFilter: ['/api/v1/interviews', '/api/v1/questions'],
     changeOrigin: true,
     logger: console,
   })
@@ -102,29 +115,28 @@ app.use(
 
 // 3. AI + Voice Service REST & WebSocket Proxy
 app.use(
-  ['/api/v1/ai-voice', '/api/v1/prompts'],
   createProxyMiddleware({
     target: AI_VOICE_SERVICE_URL,
+    pathFilter: ['/api/v1/ai-voice', '/api/v1/prompts'],
     changeOrigin: true,
     logger: console,
   })
 );
 
-app.use(
-  '/ws/voice',
-  createProxyMiddleware({
-    target: AI_VOICE_SERVICE_URL,
-    ws: true,
-    changeOrigin: true,
-    logger: console,
-  })
-);
+const voiceSocketProxy = createProxyMiddleware({
+  target: AI_VOICE_SERVICE_URL,
+  pathFilter: '/ws/voice',
+  ws: true,
+  changeOrigin: true,
+  logger: console,
+});
+app.use(voiceSocketProxy);
 
-// 4. Learning Service Proxies
+// 4. Learning Service
 app.use(
-  ['/api/v1/learning', '/api/v1/skills', '/api/v1/quizzes'],
   createProxyMiddleware({
     target: LEARNING_SERVICE_URL,
+    pathFilter: ['/api/v1/learning', '/api/v1/skills', '/api/v1/quizzes'],
     changeOrigin: true,
     logger: console,
   })
@@ -147,9 +159,12 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 
 // Start Gateway Server
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     logger.info(`🌐 API Gateway active on http://localhost:${PORT}`);
   });
+  if (voiceSocketProxy.upgrade) {
+    server.on('upgrade', voiceSocketProxy.upgrade);
+  }
 }
 
 export default app;

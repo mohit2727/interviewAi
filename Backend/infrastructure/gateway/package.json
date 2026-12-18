@@ -5,7 +5,10 @@
   "main": "./dist/server.js",
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "start": "node ./dist/server.js",
+    "build:all": "npm run build:backend --prefix ../../..",
+    "start:all": "node ./start-all.js",
     "dev": "tsc --watch"
   },
   "dependencies": {

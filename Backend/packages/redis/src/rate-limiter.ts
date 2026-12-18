@@ -50,14 +50,24 @@ export async function checkRateLimit(
 
   try {
     const redis = getRedisClient();
-    const result = (await redis.eval(
-      SLIDING_WINDOW_LUA,
-      1,
-      key,
-      nowMs.toString(),
-      windowMs.toString(),
-      limit.toString()
-    )) as [number, number, number, number, number];
+    // Do not let a missing or slow Redis hold requests up: give up after 300ms and fail open.
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Redis rate limit check timed out')), 300);
+    });
+    const result = (await Promise.race([
+      redis.eval(
+        SLIDING_WINDOW_LUA,
+        1,
+        key,
+        nowMs.toString(),
+        windowMs.toString(),
+        limit.toString()
+      ),
+      timeout,
+    ]).finally(() => {
+      if (timer) clearTimeout(timer);
+    })) as [number, number, number, number, number];
 
     const [allowedNum, current, remaining, resetTime, retryAfterSeconds] = result;
     const allowed = allowedNum === 1;
